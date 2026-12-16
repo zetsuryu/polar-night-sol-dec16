@@ -13,9 +13,9 @@ import sys
 
 MAX_POSITIONS = 4
 CAP_WEIGHT = 0.24          # stay under the 25% harness cap
-REBALANCE_EVERY = 6        # tradable bars between full rebalances
-DRIFT_BAND = 0.025         # min |target-current| as equity fraction to trade
-MIN_TRADE_USD = 25.0
+REBALANCE_EVERY = 12        # tradable bars between full rebalances
+DRIFT_BAND = 0.04         # min |target-current| as equity fraction to trade
+MIN_TRADE_USD = 75.0
 STOP_LOSS = -0.07          # exit a name down this much from average cost
 COOLDOWN_BARS = 12
 
@@ -135,8 +135,9 @@ class Bot:
     def eligible(self, sym, mom, dip_bonus):
         r12 = self.ret(sym, 12)
         r24 = self.ret(sym, 24)
-        trend = mom > 0.05 and (r12 is not None and r12 > 0.003) and (r24 is None or r24 > -0.02)
-        reclaim = dip_bonus > 0.25 and mom > -0.6
+        trend = mom > 0.25 and (r12 is not None and r12 > 0.006) and (r24 is None or r24 > -0.01)
+        r6 = self.ret(sym, 6)
+        reclaim = dip_bonus > 0.35 and mom > -0.3 and r6 is not None and r6 > 0
         return trend or reclaim
 
     # ---------- strategy ----------
@@ -203,11 +204,11 @@ class Bot:
         elif breadth >= 0.50:
             gross = 0.78
         elif breadth >= 0.35:
-            gross = 0.58
+            gross = 0.48
         elif breadth >= 0.20:
-            gross = 0.38
+            gross = 0.30
         else:
-            gross = 0.22
+            gross = 0.16
         vols = sorted(v for v in (self.vol(s) for s in self.symbols) if v)
         if vols and vols[len(vols) // 2] > 0.012:
             gross *= 0.80
@@ -217,9 +218,17 @@ class Bot:
             gross *= 0.60
 
         picks = scored[:MAX_POSITIONS]
+        picked = {sym for _, sym in picks}
+        for sym in sorted(self.positions):
+            if sym in picked or len(picks) >= MAX_POSITIONS:
+                continue
+            s = self.score(sym)
+            if s is not None and s[0] > -0.15 and (self.ret(sym, 12) or -1) > -0.01:
+                picks.append((max(s[0], 0.0), sym))
+                picked.add(sym)
         # Probe sleeve: nothing qualifies late enough -> least-bad low-vol names,
         # small, so the book participates and clears the minimum-trades bar.
-        if not picks and tradable >= 12:
+        if not picks and tradable >= 18:
             probes = []
             for sym in sorted(self.symbols):
                 if self.seq < self.cooldown.get(sym, -1):
@@ -229,7 +238,7 @@ class Bot:
                     probes.append((s[0] - (self.vol(sym) or 0.01) * 10.0, sym))
             probes.sort(reverse=True)
             picks = [(0.0, sym) for _, sym in probes[:2]]
-            gross = min(gross, 0.16)
+            gross = min(gross, 0.12)
 
         targets = {}
         if picks:
